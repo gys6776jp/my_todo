@@ -1,0 +1,17 @@
+**/bin/
+**/obj/
+**/out/
+**/.vs/
+**/.vscode/
+**/*.user
+**/*.suo
+**/*.userosscache
+**/*.sln.docstates
+**/*.userprefs
+**/*.dll
+**/*.exe
+**/*.pdb
+**/*.log
+**/*.cache
+**/*.lock.json
+todo-learning-project.md

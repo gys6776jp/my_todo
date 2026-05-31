@@ -1,0 +1,197 @@
+@page "/todo"
+@rendermode InteractiveServer
+@using Application.Services
+@using Domain.Entities
+@inject ITodoItemService TodoItemService
+
+<PageTitle>TODO管理</PageTitle>
+
+<h1>TODO管理</h1>
+
+<div class="mb-3">
+    <div class="input-group">
+        <input type="text" class="form-control" @bind="newTodoTitle" placeholder="新しいTODOを入力..." @onkeypress="HandleKeyPress" />
+        <button class="btn btn-primary" @onclick="AddTodo">追加</button>
+    </div>
+</div>
+
+<div class="mb-3">
+    <div class="input-group">
+        <input type="text" class="form-control" @bind="searchKeyword" placeholder="検索..." />
+        <button class="btn btn-secondary" @onclick="SearchTodos">検索</button>
+        <button class="btn btn-outline-secondary" @onclick="LoadTodos">クリア</button>
+    </div>
+</div>
+
+@if (isLoading)
+{
+    <p>読み込み中...</p>
+}
+else if (todoItems.Any())
+{
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>タイトル</th>
+                <th>状態</th>
+                <th>作成日時</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var todo in todoItems)
+            {
+                <tr>
+                    <td>
+                        @if (editingTodoId == todo.Id)
+                        {
+                            <input type="text" class="form-control" @bind="editTitle" />
+                        }
+                        else
+                        {
+                            @todo.Title
+                        }
+                    </td>
+                    <td>
+                        @if (todo.IsCompleted)
+                        {
+                            <span class="badge bg-success">完了</span>
+                        }
+                        else
+                        {
+                            <span class="badge bg-secondary">未完了</span>
+                        }
+                    </td>
+                    <td>@todo.CreatedAt.ToString("yyyy/MM/dd HH:mm")</td>
+                    <td>
+                        @if (editingTodoId == todo.Id)
+                        {
+                            <button class="btn btn-sm btn-success me-1" @onclick="() => SaveEdit(todo.Id)">保存</button>
+                            <button class="btn btn-sm btn-secondary" @onclick="CancelEdit">キャンセル</button>
+                        }
+                        else
+                        {
+                            <button class="btn btn-sm btn-primary me-1" @onclick="() => StartEdit(todo)">編集</button>
+                            <button class="btn btn-sm btn-warning me-1" @onclick="() => ToggleComplete(todo.Id)">完了</button>
+                            <button class="btn btn-sm btn-danger" @onclick="() => DeleteTodo(todo.Id)">削除</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+else
+{
+    <p>TODOがありません</p>
+}
+
+@code {
+    private List<TodoItem> todoItems = new();
+    private string newTodoTitle = string.Empty;
+    private string searchKeyword = string.Empty;
+    private bool isLoading = false;
+    private int? editingTodoId = null;
+    private string editTitle = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Console.WriteLine("[TODO.razor] OnInitializedAsync called");
+        await LoadTodos();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        Console.WriteLine($"[TODO.razor] OnAfterRenderAsync called, firstRender: {firstRender}");
+        await base.OnAfterRenderAsync(firstRender);
+    }
+
+    private async Task LoadTodos()
+    {
+        isLoading = true;
+        try
+        {
+            todoItems = (await TodoItemService.GetAllAsync()).ToList();
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task AddTodo()
+    {
+        if (string.IsNullOrWhiteSpace(newTodoTitle))
+        {
+            return;
+        }
+
+        await TodoItemService.CreateAsync(newTodoTitle);
+        newTodoTitle = string.Empty;
+        await LoadTodos();
+    }
+
+    private async Task SearchTodos()
+    {
+        if (string.IsNullOrWhiteSpace(searchKeyword))
+        {
+            await LoadTodos();
+            return;
+        }
+
+        isLoading = true;
+        try
+        {
+            todoItems = (await TodoItemService.SearchAsync(searchKeyword)).ToList();
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private void StartEdit(TodoItem todo)
+    {
+        editingTodoId = todo.Id;
+        editTitle = todo.Title;
+    }
+
+    private void CancelEdit()
+    {
+        editingTodoId = null;
+        editTitle = string.Empty;
+    }
+
+    private async Task SaveEdit(int id)
+    {
+        if (string.IsNullOrWhiteSpace(editTitle))
+        {
+            return;
+        }
+
+        await TodoItemService.UpdateAsync(id, editTitle);
+        editingTodoId = null;
+        editTitle = string.Empty;
+        await LoadTodos();
+    }
+
+    private async Task ToggleComplete(int id)
+    {
+        await TodoItemService.ToggleCompleteAsync(id);
+        await LoadTodos();
+    }
+
+    private async Task DeleteTodo(int id)
+    {
+        await TodoItemService.DeleteAsync(id);
+        await LoadTodos();
+    }
+
+    private async Task HandleKeyPress(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await AddTodo();
+        }
+    }
+}

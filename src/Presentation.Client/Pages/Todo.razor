@@ -1,0 +1,272 @@
+@page "/todo"
+@using Shared
+@using Microsoft.AspNetCore.SignalR.Client
+@inject HttpClient Http
+@inject NavigationManager Navigation
+
+@*
+    TODO管理画面のBlazor WebAssemblyコンポーネント
+    SignalRクライアントによるリアルタイム更新とHTTP APIによるCRUD操作を実装
+*@
+
+<PageTitle>TODO管理</PageTitle>
+
+<h1>TODO管理</h1>
+
+<div class="mb-3">
+    <div class="input-group">
+        <input type="text" class="form-control" @bind="newTodoTitle" placeholder="新しいTODOを入力..." @onkeypress="HandleKeyPress" />
+        <button class="btn btn-primary" @onclick="AddTodo">追加</button>
+    </div>
+</div>
+
+<div class="mb-3">
+    <div class="input-group">
+        <input type="text" class="form-control" @bind="searchKeyword" placeholder="検索..." />
+        <button class="btn btn-secondary" @onclick="SearchTodos">検索</button>
+        <button class="btn btn-outline-secondary" @onclick="LoadTodos">クリア</button>
+    </div>
+</div>
+
+@if (isLoading)
+{
+    <p>読み込み中...</p>
+}
+else if (todoItems.Any())
+{
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>タイトル</th>
+                <th>状態</th>
+                <th>作成日時</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var todo in todoItems)
+            {
+                <tr>
+                    <td>
+                        @if (editingTodoId == todo.Id)
+                        {
+                            <input type="text" class="form-control" @bind="editTitle" />
+                        }
+                        else
+                        {
+                            @todo.Title
+                        }
+                    </td>
+                    <td>
+                        @if (todo.IsCompleted)
+                        {
+                            <span class="badge bg-success">完了</span>
+                        }
+                        else
+                        {
+                            <span class="badge bg-secondary">未完了</span>
+                        }
+                    </td>
+                    <td>@todo.CreatedAt.ToString("yyyy/MM/dd HH:mm")</td>
+                    <td>
+                        @if (editingTodoId == todo.Id)
+                        {
+                            <button class="btn btn-sm btn-success me-1" @onclick="() => SaveEdit(todo.Id)">保存</button>
+                            <button class="btn btn-sm btn-secondary" @onclick="CancelEdit">キャンセル</button>
+                        }
+                        else
+                        {
+                            <button class="btn btn-sm btn-primary me-1" @onclick="() => StartEdit(todo)">編集</button>
+                            <button class="btn btn-sm btn-warning me-1" @onclick="() => ToggleComplete(todo.Id)">完了</button>
+                            <button class="btn btn-sm btn-danger" @onclick="() => DeleteTodo(todo.Id)">削除</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+else
+{
+    <p>TODOがありません</p>
+}
+
+@code {
+    // フィールド変数の定義
+    private List<TodoItem> todoItems = new();           // TODOアイテムのリスト
+    private string newTodoTitle = string.Empty;          // 新しいTODOのタイトル
+    private string searchKeyword = string.Empty;         // 検索キーワード
+    private bool isLoading = false;                      // 読み込み中フラグ
+    private int? editingTodoId = null;                   // 編集中のTODO ID
+    private string editTitle = string.Empty;             // 編集中のタイトル
+    private HubConnection? _hubConnection;              // SignalR接続オブジェクト
+
+    // コンポーネント初期化時に実行されるメソッド
+    protected override async Task OnInitializedAsync()
+    {
+        Console.WriteLine("[TODO.razor] コンポーネント初期化開始");
+        
+        // SignalR接続の構築
+        _hubConnection = new HubConnectionBuilder()
+            .WithUrl(Navigation.ToAbsoluteUri("/todoHub"))  // SignalR HubのURL
+            .Build();
+
+        // SignalRからのイベント受信設定
+        _hubConnection.On("TodoChanged", async () =>
+        {
+            Console.WriteLine("[TODO.razor] TodoChangedイベントを受信");
+            await LoadTodos();           // TODOリストを再読み込み
+            StateHasChanged();           // UIを再描画
+        });
+
+        // SignalR接続開始
+        await _hubConnection.StartAsync();
+        Console.WriteLine("[TODO.razor] SignalR接続完了");
+
+        // 初期TODOリスト読み込み
+        await LoadTodos();
+    }
+
+    // コンポーネント破棄時にSignalR接続を閉じる
+    public async ValueTask DisposeAsync()
+    {
+        if (_hubConnection is not null)
+        {
+            await _hubConnection.DisposeAsync();
+        }
+    }
+
+    // TODOリストをHTTP APIから読み込む
+    private async Task LoadTodos()
+    {
+        isLoading = true;
+        try
+        {
+            todoItems = await Http.GetFromJsonAsync<List<TodoItem>>("api/todo") ?? new();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[TODO.razor] LoadTodosエラー: {ex.Message}");
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    // 新しいTODOを追加
+    private async Task AddTodo()
+    {
+        if (string.IsNullOrWhiteSpace(newTodoTitle))
+        {
+            return;
+        }
+
+        try
+        {
+            await Http.PostAsJsonAsync("api/todo", new { Title = newTodoTitle });
+            newTodoTitle = string.Empty;
+            await LoadTodos();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[TODO.razor] AddTodoエラー: {ex.Message}");
+        }
+    }
+
+    // TODOを検索
+    private async Task SearchTodos()
+    {
+        if (string.IsNullOrWhiteSpace(searchKeyword))
+        {
+            await LoadTodos();
+            return;
+        }
+
+        isLoading = true;
+        try
+        {
+            todoItems = await Http.GetFromJsonAsync<List<TodoItem>>($"api/todo/search?keyword={Uri.EscapeDataString(searchKeyword)}") ?? new();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[TODO.razor] SearchTodosエラー: {ex.Message}");
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    // 編集モードを開始
+    private void StartEdit(TodoItem todo)
+    {
+        editingTodoId = todo.Id;
+        editTitle = todo.Title;
+    }
+
+    // 編集モードをキャンセル
+    private void CancelEdit()
+    {
+        editingTodoId = null;
+        editTitle = string.Empty;
+    }
+
+    // 編集内容を保存
+    private async Task SaveEdit(int id)
+    {
+        if (string.IsNullOrWhiteSpace(editTitle))
+        {
+            return;
+        }
+
+        try
+        {
+            await Http.PutAsJsonAsync($"api/todo/{id}", new { Title = editTitle });
+            editingTodoId = null;
+            editTitle = string.Empty;
+            await LoadTodos();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[TODO.razor] SaveEditエラー: {ex.Message}");
+        }
+    }
+
+    // TODOの完了状態を切り替え
+    private async Task ToggleComplete(int id)
+    {
+        try
+        {
+            await Http.PatchAsync($"api/todo/{id}/toggle", null);
+            await LoadTodos();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[TODO.razor] ToggleCompleteエラー: {ex.Message}");
+        }
+    }
+
+    // TODOを削除
+    private async Task DeleteTodo(int id)
+    {
+        try
+        {
+            await Http.DeleteAsync($"api/todo/{id}");
+            await LoadTodos();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[TODO.razor] DeleteTodoエラー: {ex.Message}");
+        }
+    }
+
+    // Enterキー押下時の処理
+    private async Task HandleKeyPress(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await AddTodo();
+        }
+    }
+}
